@@ -1,4 +1,4 @@
-## Unreleased
+## 0.5.1 - 29/12/2026
 
 - Fixed a `RangeError` when the data shrinks while a page that no longer exists is displayed.
 - Fixed expanded rows collapsing and the sort icon disappearing when the parent rebuilds with equal `headers` and `rows` created inline.
