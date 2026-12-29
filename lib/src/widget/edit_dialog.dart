@@ -368,7 +368,11 @@ class _EditRowState extends State<EditRow> {
   Widget _buildTextInput(TextEditingController controller) {
     List<TextInputFormatter>? formatters;
     if (widget.valueType == int) {
-      formatters = [FilteringTextInputFormatter.digitsOnly];
+      formatters = [
+        FilteringTextInputFormatter.allow(
+          RegExp(GeneralConstants.INT_REGEXP),
+        ),
+      ];
     } else if (widget.valueType == double) {
       formatters = [
         FilteringTextInputFormatter.allow(
@@ -378,13 +382,23 @@ class _EditRowState extends State<EditRow> {
     }
 
     return TextFormField(
-      keyboardType: formatters != null ? TextInputType.number : null,
+      keyboardType: formatters != null
+          ? TextInputType.numberWithOptions(
+              signed: true,
+              decimal: widget.valueType == double,
+            )
+          : null,
       inputFormatters: formatters,
       enabled: widget.isEditable,
       decoration: _resolvedDecoration(),
       validator: (String? value) {
         if (!widget.isEditable) return null;
         if (value!.isEmpty) return 'Field must not be empty';
+        // Partial input such as "-" would otherwise be saved as null.
+        if ((widget.valueType == int && int.tryParse(value) == null) ||
+            (widget.valueType == double && double.tryParse(value) == null)) {
+          return 'Enter a valid number';
+        }
         return null;
       },
       controller: controller,

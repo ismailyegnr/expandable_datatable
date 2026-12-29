@@ -143,8 +143,55 @@ void main() {
       expect(result, isNotNull);
       final countCell =
           result!.cells.firstWhere((c) => c.columnTitle == 'Count');
-      // The digitsOnly formatter strips 'a' and 'b', leaving "123".
+      // The int formatter strips 'a' and 'b', leaving "123".
       expect(countCell.value, 123);
+    });
+  });
+
+  group('editing negative numbers', () {
+    Future<ExpandableRow?> save<T>(
+        WidgetTester tester, T initial, String input) async {
+      ExpandableRow? result;
+      await tester.pumpWidget(
+        buildEditableTable(
+          headers: [ExpandableColumn<T>(columnTitle: 'Value', columnFlex: 1)],
+          rows: [
+            ExpandableRow(cells: [
+              ExpandableCell<T>(columnTitle: 'Value', value: initial),
+            ]),
+          ],
+          onRowChanged: (row, _) => result = row,
+        ),
+      );
+      await tester.tap(find.byIcon(Icons.edit).first);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField), input);
+      await tester.tap(find.text('SAVE'));
+      await tester.pumpAndSettle();
+      return result;
+    }
+
+    testWidgets('a negative int is saved', (tester) async {
+      expect((await save<int>(tester, 1, '-5'))!.cells.single.value, -5);
+    });
+
+    testWidgets('a negative double is saved', (tester) async {
+      expect(
+          (await save<double>(tester, 1.5, '-2.5'))!.cells.single.value, -2.5);
+    });
+
+    testWidgets('a minus sign is only kept at the start', (tester) async {
+      expect((await save<int>(tester, 1, '1-2'))!.cells.single.value, 12);
+    });
+
+    testWidgets('a lone minus sign is rejected for int', (tester) async {
+      expect(await save<int>(tester, 1, '-'), isNull);
+      expect(find.text('Enter a valid number'), findsOneWidget);
+    });
+
+    testWidgets('a lone minus sign is rejected for double', (tester) async {
+      expect(await save<double>(tester, 1.5, '-'), isNull);
+      expect(find.text('Enter a valid number'), findsOneWidget);
     });
   });
 }
