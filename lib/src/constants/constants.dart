@@ -1,7 +1,9 @@
 // ignore_for_file: constant_identifier_names
 
 class GeneralConstants {
-  static const DOUBLE_REGEXP = r'^\d*\.?\d*';
+  /// Matches digits anywhere and a minus sign only at the start.
+  static const INT_REGEXP = r'^-|\d';
+  static const DOUBLE_REGEXP = r'^-?\d*\.?\d*';
 
   static const double titlePadding = 8;
 

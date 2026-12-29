@@ -229,13 +229,14 @@ class _ExpandableDataTableState extends State<ExpandableDataTable> {
   /// [widget.visibleColumnCount].
   List<ExpandableColumn> _visibleColumns = [];
 
-  /// Maps column titles to their corresponding [ExpandableColumn] objects for
-  /// quick lookup when building rows. Updated in [_updateHeaderTitles] whenever headers or visible column count changes.
-  Map<String, ExpandableColumn> _columnsByTitle = {};
+  /// Snapshot of the headers the table was last built from.
+  ///
+  /// Kept as a copy so that changes can be detected even when the caller mutates
+  /// the same list instance.
+  List<ExpandableColumn> _columns = [];
 
-  /// Titles of visible columns, kept as a [Set] for O(1) membership checks
-  /// in [_createRowCells].
-  Set<String> _visibleColumnTitles = {};
+  /// Snapshot of [widget.rows] in its original (unsorted) order. See [_columns].
+  List<ExpandableRow> _sourceRows = [];
 
   /// Stores the sorted state data of the data table.
   ///
@@ -261,48 +262,109 @@ class _ExpandableDataTableState extends State<ExpandableDataTable> {
   void initState() {
     super.initState();
 
-    _updateHeaderTitles();
+    _updateColumns();
     _composeRowsList(widget.rows, isInit: true);
+    _sourceRows = List.of(widget.rows);
   }
 
   @override
   void didUpdateWidget(covariant ExpandableDataTable oldWidget) {
     super.didUpdateWidget(oldWidget);
 
-    // Flag to control the single setState at the end
-    bool shouldSetState = false;
+    if (widget.rows == oldWidget.rows &&
+        widget.pageSize == oldWidget.pageSize &&
+        widget.headers == oldWidget.headers &&
+        widget.visibleColumnCount == oldWidget.visibleColumnCount) {
+      return;
+    }
 
-    // Re-compose the internal row list if the data source (rows), pagination
-    // configuration (pageSize), columns (headers), or visible column count changes.
-    if (widget.rows != oldWidget.rows ||
-        widget.pageSize != oldWidget.pageSize ||
-        widget.headers != oldWidget.headers ||
-        widget.visibleColumnCount != oldWidget.visibleColumnCount) {
-      _updateHeaderTitles();
+    // Lists created inline in a parent's build method are new instances on
+    // every rebuild, so compare their contents before discarding UI state.
+    final bool hasChanged = widget.pageSize != oldWidget.pageSize ||
+        widget.visibleColumnCount != oldWidget.visibleColumnCount ||
+        !_hasSameColumns(_columns, widget.headers) ||
+        !_hasSameRows(_sourceRows, widget.rows);
 
+    _updateColumns();
+    _rebindSortedColumn();
+
+    if (hasChanged) {
       // Rebuild internal data structure for pagination
       _composeRowsList(widget.rows, isInit: true);
+
+      // The new data may have fewer pages than the one being displayed.
+      _currentPage = min(_currentPage, max(0, _totalPageCount - 1));
 
       // Re-apply sort if one was active
       _reApplySort();
 
       _shrinkAllRows();
-
-      shouldSetState = true;
+    } else {
+      // Same content: adopt the new instances, keeping order and expansion.
+      for (final page in _sortedRowsList) {
+        for (final sortableRow in page) {
+          sortableRow.row = widget.rows[sortableRow.index];
+        }
+      }
     }
 
-    if (shouldSetState) {
-      setState(() {});
+    _sourceRows = List.of(widget.rows);
+  }
+
+  void _updateColumns() {
+    _columns = List.of(widget.headers);
+    _visibleColumns = _columns.take(widget.visibleColumnCount).toList();
+  }
+
+  /// Points the active sort at the current instance of the sorted column, since
+  /// the header compares columns by identity.
+  void _rebindSortedColumn() {
+    final sortInformation = _sortOperations.sortInformation;
+    final sortedColumn = sortInformation.sortedColumn;
+    if (sortedColumn == null) return;
+
+    for (final column in _columns) {
+      if (column.columnTitle == sortedColumn.columnTitle) {
+        sortInformation.sortedColumn = column;
+        return;
+      }
     }
   }
 
-  void _updateHeaderTitles() {
-    if (widget.headers.isNotEmpty) {
-      _visibleColumns = widget.headers
-          .sublist(0, min(widget.visibleColumnCount, widget.headers.length));
-      _visibleColumnTitles = {for (final c in _visibleColumns) c.columnTitle};
+  bool _hasSameColumns(List<ExpandableColumn> a, List<ExpandableColumn> b) {
+    if (a.length != b.length) return false;
+
+    for (int i = 0; i < a.length; i++) {
+      if (identical(a[i], b[i])) continue;
+      if (a[i].columnTitle != b[i].columnTitle ||
+          a[i].type != b[i].type ||
+          a[i].cellType.runtimeType != b[i].cellType.runtimeType) {
+        return false;
+      }
     }
-    _columnsByTitle = {for (final c in widget.headers) c.columnTitle: c};
+
+    return true;
+  }
+
+  bool _hasSameRows(List<ExpandableRow> a, List<ExpandableRow> b) {
+    if (a.length != b.length) return false;
+
+    for (int i = 0; i < a.length; i++) {
+      if (identical(a[i], b[i])) continue;
+
+      final aCells = a[i].cells;
+      final bCells = b[i].cells;
+      if (aCells.length != bCells.length) return false;
+
+      for (int j = 0; j < aCells.length; j++) {
+        if (aCells[j].columnTitle != bCells[j].columnTitle ||
+            aCells[j].value != bCells[j].value) {
+          return false;
+        }
+      }
+    }
+
+    return true;
   }
 
   /// Create or update two dimension sorted rows list
@@ -329,37 +391,45 @@ class _ExpandableDataTableState extends State<ExpandableDataTable> {
     List<CellItem> titleCells,
     List<CellItem> expansionCells,
   ) {
-    for (var element in rowData.cells) {
-      final ExpandableColumn? column = _columnsByTitle[element.columnTitle];
+    // Follow the header order rather than the cell order, so that every value is
+    // placed under its own title. Cells without a matching header are skipped
+    // (can happen transiently when headers and rows are updated separately).
+    final List<ExpandableCell> remainingCells = List.of(rowData.cells);
 
-      // Skip cells whose column title no longer exists in the current headers
-      // (can happen transiently when headers and rows are updated separately).
-      if (column == null) continue;
+    for (int i = 0; i < _columns.length; i++) {
+      final ExpandableColumn column = _columns[i];
+      final int cellIndex = remainingCells
+          .indexWhere((cell) => cell.columnTitle == column.columnTitle);
+      final bool isVisible = i < _visibleColumns.length;
 
-      final dynamic cellValue = element.value;
-
-      if (_visibleColumnTitles.contains(element.columnTitle)) {
-        titleCells.add(
-          CellItem(
-            columnName: element.columnTitle,
-            value: cellValue,
-            flex: column.columnFlex,
-            cellBuilder: column.cellBuilder,
-            cellType: column.cellType,
-            nullValuePlaceholder: widget.nullValuePlaceholder,
-          ),
-        );
-      } else {
-        expansionCells.add(
-          CellItem(
-            columnName: element.columnTitle,
-            value: cellValue,
-            cellBuilder: column.cellBuilder,
-            cellType: column.cellType,
-            nullValuePlaceholder: widget.nullValuePlaceholder,
-          ),
-        );
+      if (cellIndex == -1) {
+        // Keep the slot of a missing visible cell, otherwise the following
+        // cells would shift under the wrong header.
+        if (isVisible) {
+          titleCells.add(
+            CellItem(
+              columnName: column.columnTitle,
+              value: null,
+              flex: column.columnFlex,
+              nullValuePlaceholder: widget.nullValuePlaceholder,
+            ),
+          );
+        }
+        continue;
       }
+
+      final ExpandableCell cell = remainingCells.removeAt(cellIndex);
+
+      (isVisible ? titleCells : expansionCells).add(
+        CellItem(
+          columnName: column.columnTitle,
+          value: cell.value,
+          flex: isVisible ? column.columnFlex : null,
+          cellBuilder: column.cellBuilder,
+          cellType: column.cellType,
+          nullValuePlaceholder: widget.nullValuePlaceholder,
+        ),
+      );
     }
   }
 

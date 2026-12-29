@@ -125,12 +125,12 @@ class TableHeader extends StatelessWidget {
     );
   }
 
-  GestureDetector buildHeaderTitle(
+  Widget buildHeaderTitle(
       BuildContext context, ExpandableColumn<dynamic> column) {
     final ThemeData theme = Theme.of(context);
     Color? iconColor = context.expandableTheme.headerSortIconColor;
 
-    return GestureDetector(
+    final Widget title = GestureDetector(
       behavior: HitTestBehavior.translucent,
       onTap: column.isSortable ? () => onTitleTap(column) : null,
       child: SizedBox(
@@ -169,5 +169,8 @@ class TableHeader extends StatelessWidget {
         ),
       ),
     );
+
+    // Announce sortable headers as buttons to assistive technologies.
+    return column.isSortable ? Semantics(button: true, child: title) : title;
   }
 }

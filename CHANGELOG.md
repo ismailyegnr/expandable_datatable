@@ -1,4 +1,12 @@
-# 0.5.0 - 14/08/2026
+## Unreleased
+
+- Fixed a `RangeError` when the data shrinks while a page that no longer exists is displayed.
+- Fixed expanded rows collapsing and the sort icon disappearing when the parent rebuilds with equal `headers` and `rows` created inline.
+- Fixed negative numbers being rejected in the edit dialog; incomplete numeric input now shows a validation error.
+- Fixed values appearing under the wrong header when cells are in a different order than `headers`, or when a cell is missing.
+- Sortable headers are now announced as buttons by screen readers.
+
+## 0.5.0 - 14/08/2026
 
 - Introduced an extensible cell type architecture and modularized data table components.
 
