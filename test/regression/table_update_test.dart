@@ -103,6 +103,30 @@ void main() {
     });
   });
 
+  testWidgets('rebuilding with the same instances keeps rows expanded',
+      (tester) async {
+    final headers = _headers();
+    final rows = _rows(5);
+    Widget build() => MaterialApp(
+          home: Scaffold(
+            body: ExpandableDataTable(
+              headers: headers,
+              rows: rows,
+              visibleColumnCount: 2,
+            ),
+          ),
+        );
+
+    await tester.pumpWidget(build());
+    await tester.tap(find.byIcon(Icons.expand_more).first);
+    await tester.pumpAndSettle();
+
+    await tester.pumpWidget(build());
+    await tester.pumpAndSettle();
+
+    expect(find.text('extra0'), findsOneWidget);
+  });
+
   group('cells do not line up with the headers', () {
     testWidgets('values are placed under their own header', (tester) async {
       await tester.pumpWidget(_table([
